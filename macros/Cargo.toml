@@ -1,0 +1,19 @@
+[package]
+name = "mimirtypes-pm"
+version = "0.2.0"
+edition = "2024"
+description = "Procedural macros behind mimir-core; depend on mimir-core instead"
+license = "MIT"
+
+[lib]
+proc-macro = true
+
+[features]
+# Derive typesense::Typesense on every #[mimir_type]. The types crate must then
+# depend on typesense and serde itself: see typesense_tokens in src/lib.rs.
+typesense = []
+
+[dependencies]
+proc-macro2 = "1.0.105"
+quote = "1.0.43"
+syn = { version = "2.0.114", features = ["full"] }

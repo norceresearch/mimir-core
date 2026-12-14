@@ -1,4 +1,5 @@
-//! Procedural macros for mimirtypes.
+//! Procedural macros for `mimir-core`, which re-exports them and holds the
+//! runtime the generated code calls into. Depend on that crate, not this one.
 //!
 //! ## `#[mimir_type]`
 //!
@@ -14,10 +15,10 @@
 //! Attribute macro for unit-variant enums that generates:
 //! - PyO3 `pyclass` (eq, eq_int, hash, frozen) with `name`, `values`,
 //!   `from_str`, `to_json`/`from_json`, and `__str__`/`__repr__`
-//! - `std::str::FromStr` and `crate::TypeBehavior` impls (for Rust callers)
+//! - `std::str::FromStr` and `::mimir_core::TypeBehavior` impls (for Rust callers)
 //! - Serde serialization as the variant name string
 //! - TypeScript export via ts-rs (string union)
-//! - Arrow mapping to `LargeUtf8` via `crate::MimirArrowType`
+//! - Arrow mapping to `LargeUtf8` via `::mimir_core::MimirArrowType`
 //! - Automatic module registration via linkme
 //!
 //! ## `#[mimir_function]`
@@ -43,7 +44,7 @@ use syn::{
 // ============================================================================
 
 /// Parsed arguments from
-/// `#[mimir_type(dbt_model = "name", dbt_source = "table", fetched_from = "/path/{id}")]`
+/// `#[mimir_type(dbt_model = "name", dbt_source = "table", fetched_from = "https://api.example.org/path/{id}")]`
 struct MimirTypeArgs {
     dbt_model: Option<String>,
     dbt_primary_key: Option<String>,
@@ -157,9 +158,9 @@ pub fn mimir_type(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   contexts, is hashable, and immutable.
 /// - `name`/`__str__`/`__repr__`, plus `values()` / `from_str` classmethods
 ///   and `to_json`/`from_json` for parity with `enum.Enum`.
-/// - `std::str::FromStr` and `crate::TypeBehavior` impls so Rust callers get
+/// - `std::str::FromStr` and `::mimir_core::TypeBehavior` impls so Rust callers get
 ///   the same parsing/serialization as Python ones.
-/// - Arrow mapping to `LargeUtf8` via `crate::MimirArrowType`.
+/// - Arrow mapping to `LargeUtf8` via `::mimir_core::MimirArrowType`.
 /// - A class-level `__mimir_enum__` marker attribute used by
 ///   `pyutil::to_serde_compatible` to detect enum instances.
 /// - Automatic registration in `MIMIR_ENUMS` for stub generation and module
@@ -261,9 +262,9 @@ pub fn mimir_function(_attr: TokenStream, item: TokenStream) -> TokenStream {
         quote! {
             #(#fn_attrs)*
             #[cfg(feature = "pyo3")]
-            #[pyo3::pyfunction]
+            #[::mimir_core::pyo3::pyfunction(crate = "::mimir_core::pyo3")]
             #fn_vis fn #fn_name #fn_generics (#(#param_tokens),*) #fn_output {
-                tokio::runtime::Builder::new_current_thread()
+                ::mimir_core::tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .expect("Failed to create tokio runtime")
@@ -280,7 +281,7 @@ pub fn mimir_function(_attr: TokenStream, item: TokenStream) -> TokenStream {
         quote! {
             #(#fn_attrs)*
             #[cfg(feature = "pyo3")]
-            #[pyo3::pyfunction]
+            #[::mimir_core::pyo3::pyfunction(crate = "::mimir_core::pyo3")]
             #fn_vis fn #fn_name #fn_generics (#(#param_tokens),*) #fn_output
                 #fn_block
 
@@ -340,15 +341,15 @@ fn generate_function_registration(fn_name: &Ident, stub_signature: &str) -> Toke
     quote! {
         #[cfg(feature = "pyo3")]
         #[allow(non_upper_case_globals)]
-        #[linkme::distributed_slice(crate::MIMIR_FUNCTIONS)]
-        #[linkme(crate = linkme)]
-        static #registration_ident: crate::MimirFunctionEntry = crate::MimirFunctionEntry {
+        #[::mimir_core::linkme::distributed_slice(::mimir_core::MIMIR_FUNCTIONS)]
+        #[linkme(crate = ::mimir_core::linkme)]
+        static #registration_ident: ::mimir_core::MimirFunctionEntry = ::mimir_core::MimirFunctionEntry {
             rust_module_path: module_path!(),
             function_name: #fn_name_str,
             stub_signature: #stub_signature,
-            register: |m: &pyo3::Bound<'_, pyo3::types::PyModule>| -> pyo3::PyResult<()> {
-                use pyo3::types::PyModuleMethods;
-                use pyo3::wrap_pyfunction;
+            register: |m: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyModule>| -> ::mimir_core::pyo3::PyResult<()> {
+                use ::mimir_core::pyo3::types::PyModuleMethods;
+                use ::mimir_core::pyo3::wrap_pyfunction;
                 m.add_function(wrap_pyfunction!(#fn_name, m)?)
             },
         };
@@ -526,8 +527,8 @@ fn convert_to_arrow_datatype_inner(s: &str, inside_option: bool) -> (TokenStream
         let (inner_tokens, inner_nullable) = convert_to_arrow_datatype_inner(&inner, inside_option);
         return (
             quote! {
-                arrow_schema::DataType::List(
-                    std::sync::Arc::new(arrow_schema::Field::new("item", #inner_tokens, #inner_nullable))
+                ::mimir_core::arrow_schema::DataType::List(
+                    std::sync::Arc::new(::mimir_core::arrow_schema::Field::new("item", #inner_tokens, #inner_nullable))
                 )
             },
             false,
@@ -543,13 +544,13 @@ fn convert_to_arrow_datatype_inner(s: &str, inside_option: bool) -> (TokenStream
             let (value_tokens, value_nullable) = convert_to_arrow_datatype_inner(parts[1], inside_option);
             return (
                 quote! {
-                    arrow_schema::DataType::Map(
-                        std::sync::Arc::new(arrow_schema::Field::new(
+                    ::mimir_core::arrow_schema::DataType::Map(
+                        std::sync::Arc::new(::mimir_core::arrow_schema::Field::new(
                             "entries",
-                            arrow_schema::DataType::Struct(
-                                arrow_schema::Fields::from(vec![
-                                    arrow_schema::Field::new("key", #key_tokens, false),
-                                    arrow_schema::Field::new("value", #value_tokens, #value_nullable),
+                            ::mimir_core::arrow_schema::DataType::Struct(
+                                ::mimir_core::arrow_schema::Fields::from(vec![
+                                    ::mimir_core::arrow_schema::Field::new("key", #key_tokens, false),
+                                    ::mimir_core::arrow_schema::Field::new("value", #value_tokens, #value_nullable),
                                 ])
                             ),
                             false
@@ -565,28 +566,28 @@ fn convert_to_arrow_datatype_inner(s: &str, inside_option: bool) -> (TokenStream
     // Primitive types
     // Note: We use LargeUtf8 to match Polars' default string representation
     let tokens = match s {
-        "String" | "& str" | "&str" => quote! { arrow_schema::DataType::LargeUtf8 },
-        "i8" => quote! { arrow_schema::DataType::Int8 },
-        "i16" => quote! { arrow_schema::DataType::Int16 },
-        "i32" => quote! { arrow_schema::DataType::Int32 },
-        "i64" | "isize" => quote! { arrow_schema::DataType::Int64 },
-        "i128" => quote! { arrow_schema::DataType::Decimal128(38, 0) },
-        "u8" => quote! { arrow_schema::DataType::UInt8 },
-        "u16" => quote! { arrow_schema::DataType::UInt16 },
-        "u32" => quote! { arrow_schema::DataType::UInt32 },
-        "u64" | "usize" => quote! { arrow_schema::DataType::UInt64 },
-        "f32" => quote! { arrow_schema::DataType::Float32 },
-        "f64" => quote! { arrow_schema::DataType::Float64 },
-        "bool" => quote! { arrow_schema::DataType::Boolean },
-        "()" => quote! { arrow_schema::DataType::Null },
+        "String" | "& str" | "&str" => quote! { ::mimir_core::arrow_schema::DataType::LargeUtf8 },
+        "i8" => quote! { ::mimir_core::arrow_schema::DataType::Int8 },
+        "i16" => quote! { ::mimir_core::arrow_schema::DataType::Int16 },
+        "i32" => quote! { ::mimir_core::arrow_schema::DataType::Int32 },
+        "i64" | "isize" => quote! { ::mimir_core::arrow_schema::DataType::Int64 },
+        "i128" => quote! { ::mimir_core::arrow_schema::DataType::Decimal128(38, 0) },
+        "u8" => quote! { ::mimir_core::arrow_schema::DataType::UInt8 },
+        "u16" => quote! { ::mimir_core::arrow_schema::DataType::UInt16 },
+        "u32" => quote! { ::mimir_core::arrow_schema::DataType::UInt32 },
+        "u64" | "usize" => quote! { ::mimir_core::arrow_schema::DataType::UInt64 },
+        "f32" => quote! { ::mimir_core::arrow_schema::DataType::Float32 },
+        "f64" => quote! { ::mimir_core::arrow_schema::DataType::Float64 },
+        "bool" => quote! { ::mimir_core::arrow_schema::DataType::Boolean },
+        "()" => quote! { ::mimir_core::arrow_schema::DataType::Null },
         _ => {
             // Handle chrono/jiff datetime types
             if s.contains("NaiveDateTime") {
-                quote! { arrow_schema::DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, None) }
+                quote! { ::mimir_core::arrow_schema::DataType::Timestamp(::mimir_core::arrow_schema::TimeUnit::Microsecond, None) }
             } else if s.contains("DateTime") || s.contains("Timestamp") || s.contains("Zoned") {
-                quote! { arrow_schema::DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, Some("UTC".into())) }
+                quote! { ::mimir_core::arrow_schema::DataType::Timestamp(::mimir_core::arrow_schema::TimeUnit::Microsecond, Some("UTC".into())) }
             } else if s.contains("NaiveDate") {
-                quote! { arrow_schema::DataType::Date32 }
+                quote! { ::mimir_core::arrow_schema::DataType::Date32 }
             } else {
                 // For nested mimir types, defer to the MimirArrowType trait.
                 // Extract just the type name (without module path).
@@ -594,17 +595,17 @@ fn convert_to_arrow_datatype_inner(s: &str, inside_option: bool) -> (TokenStream
                 let type_ident = format_ident!("{}", type_name);
 
                 // When inside an Option, make any nested struct's immediate fields
-                // nullable; see `crate::_struct_fields_nullable` as to why.
+                // nullable; see `::mimir_core::_struct_fields_nullable` as to why.
                 // Non-struct nested types (enums, etc.) pass through unchanged.
                 if inside_option {
                     quote! {
-                        crate::_struct_fields_nullable(
-                            <#type_ident as crate::MimirArrowType>::arrow_data_type()
+                        ::mimir_core::_struct_fields_nullable(
+                            <#type_ident as ::mimir_core::MimirArrowType>::arrow_data_type()
                         )
                     }
                 } else {
                     quote! {
-                        <#type_ident as crate::MimirArrowType>::arrow_data_type()
+                        <#type_ident as ::mimir_core::MimirArrowType>::arrow_data_type()
                     }
                 }
             }
@@ -733,7 +734,7 @@ fn generate_arrow_fields(fields: &Punctuated<Field, Comma>) -> Vec<TokenStream2>
 
                 match extract_doc_comment(&f.attrs) {
                     Some(desc) => quote! {
-                        arrow_schema::Field::new(#name_str, #datatype_tokens, #nullable)
+                        ::mimir_core::arrow_schema::Field::new(#name_str, #datatype_tokens, #nullable)
                             .with_metadata(
                                 std::collections::HashMap::from([
                                     // place doc/description into description key of metadata
@@ -742,7 +743,7 @@ fn generate_arrow_fields(fields: &Punctuated<Field, Comma>) -> Vec<TokenStream2>
                             )
                     },
                     None => quote! {
-                        arrow_schema::Field::new(#name_str, #datatype_tokens, #nullable)
+                        ::mimir_core::arrow_schema::Field::new(#name_str, #datatype_tokens, #nullable)
                     },
                 }
             })
@@ -754,12 +755,29 @@ fn generate_arrow_fields(fields: &Punctuated<Field, Comma>) -> Vec<TokenStream2>
 // Code generation
 // ============================================================================
 
+/// `tokens` when this crate's `typesense` feature is on, nothing otherwise.
+///
+/// A feature of this crate rather than a `cfg` in the generated code:
+/// `typesense_derive` has no crate-path override, so its output names
+/// `typesense::` in the types crate, which then has to depend on it.
+fn typesense_tokens(tokens: TokenStream2) -> TokenStream2 {
+    if cfg!(feature = "typesense") {
+        tokens
+    } else {
+        TokenStream2::new()
+    }
+}
+
 /// Generate the struct definition with all necessary derive macros and attributes.
 fn generate_struct_definition(input: &DeriveInput, name: &Ident) -> TokenStream2 {
+    let typesense_derive = typesense_tokens(quote! { #[derive(typesense::Typesense)] });
     quote! {
-        #[cfg_attr(feature = "pyo3", pyo3::pyclass(get_all, from_py_object))]
-        #[derive(ts_rs::TS, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema, typesense::Typesense)]
-        #[ts(export, export_to = format!("{}/{}.ts", module_path!().replace("::", "/"), stringify!(#name)))]
+        #[cfg_attr(feature = "pyo3", ::mimir_core::pyo3::pyclass(crate = "::mimir_core::pyo3", get_all, from_py_object))]
+        #[derive(::mimir_core::ts_rs::TS, Clone, Debug, PartialEq, ::mimir_core::serde::Serialize, ::mimir_core::serde::Deserialize, ::mimir_core::schemars::JsonSchema)]
+        #typesense_derive
+        #[serde(crate = "::mimir_core::serde")]
+        #[schemars(crate = "::mimir_core::schemars")]
+        #[ts(crate = "::mimir_core::ts_rs", export, export_to = format!("{}/{}.ts", module_path!().replace("::", "/"), stringify!(#name)))]
         #input
     }
 }
@@ -767,7 +785,7 @@ fn generate_struct_definition(input: &DeriveInput, name: &Ident) -> TokenStream2
 /// Generate the TypeBehavior trait implementation.
 fn generate_type_behavior_impl(name: &Ident) -> TokenStream2 {
     quote! {
-        impl crate::TypeBehavior for #name {}
+        impl ::mimir_core::TypeBehavior for #name {}
     }
 }
 
@@ -796,9 +814,9 @@ fn common_methods() -> Vec<CommonMethod> {
                     /// Convert to a Python dict
                     pub fn to_dict<'py>(
                         &self,
-                        py: pyo3::prelude::Python<'py>
-                    ) -> pyo3::prelude::PyResult<pyo3::prelude::Bound<'py, pyo3::prelude::PyAny>> {
-                        let dict = pythonize::pythonize(py, &self)?;
+                        py: ::mimir_core::pyo3::prelude::Python<'py>
+                    ) -> ::mimir_core::pyo3::prelude::PyResult<::mimir_core::pyo3::prelude::Bound<'py, ::mimir_core::pyo3::prelude::PyAny>> {
+                        let dict = ::mimir_core::pythonize::pythonize(py, &self)?;
                         Ok(dict)
                     }
                 }
@@ -811,10 +829,10 @@ fn common_methods() -> Vec<CommonMethod> {
                     /// Create from Python dict (or from an existing instance)
                     #[classmethod]
                     pub fn from_dict(
-                        _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
-                        obj: &pyo3::Bound<'_, pyo3::prelude::PyAny>
-                    ) -> pyo3::prelude::PyResult<Self> {
-                        use pyo3::prelude::*;
+                        _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
+                        obj: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::prelude::PyAny>
+                    ) -> ::mimir_core::pyo3::prelude::PyResult<Self> {
+                        use ::mimir_core::pyo3::prelude::*;
 
                         // If the input is already an instance of Self, just clone it
                         if let Ok(slf) = obj.extract::<Self>() {
@@ -822,11 +840,11 @@ fn common_methods() -> Vec<CommonMethod> {
                         }
 
                         let py = obj.py();
-                        let normalized = crate::pyutil::to_serde_compatible(py, obj)?;
+                        let normalized = ::mimir_core::pyutil::to_serde_compatible(py, obj)?;
 
-                        let result: Self = crate::pyutil::depythonize_with_path(&normalized)
+                        let result: Self = ::mimir_core::pyutil::depythonize_with_path(&normalized)
                             .map_err(|e| {
-                                pyo3::exceptions::PyValueError::new_err(format!(
+                                ::mimir_core::pyo3::exceptions::PyValueError::new_err(format!(
                                     "Invalid structure at `{}`: {}",
                                     e.path(),
                                     e.inner()
@@ -843,9 +861,9 @@ fn common_methods() -> Vec<CommonMethod> {
             impl_tokens: || {
                 quote! {
                     /// Convert to JSON string
-                    pub fn to_json(&self) -> pyo3::prelude::PyResult<String> {
-                        let json = crate::TypeBehavior::to_json(self)
-                            .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+                    pub fn to_json(&self) -> ::mimir_core::pyo3::prelude::PyResult<String> {
+                        let json = ::mimir_core::TypeBehavior::to_json(self)
+                            .map_err(|e| ::mimir_core::pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
                         Ok(json)
                     }
                 }
@@ -858,11 +876,11 @@ fn common_methods() -> Vec<CommonMethod> {
                     /// Create from JSON string
                     #[classmethod]
                     pub fn from_json(
-                        _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
+                        _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
                         json: &str
-                    ) -> pyo3::prelude::PyResult<Self> {
-                        <Self as crate::TypeBehavior>::from_json(json.to_owned())
-                            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+                    ) -> ::mimir_core::pyo3::prelude::PyResult<Self> {
+                        <Self as ::mimir_core::TypeBehavior>::from_json(json.to_owned())
+                            .map_err(|e| ::mimir_core::pyo3::exceptions::PyValueError::new_err(e.to_string()))
                     }
                 }
             },
@@ -897,15 +915,17 @@ fn generate_stub_methods() -> String {
     let common_stubs: Vec<String> = common_methods().iter().map(|m| format!("    {}", m.stub)).collect();
 
     // Add arrow schema and record batch stubs
-    let arrow_stubs = vec![
+    let mut arrow_stubs = vec![
         "    @classmethod\n    def arrow_schema(cls) -> \"pyarrow.Schema\": ...".to_string(),
         "    @classmethod\n    def to_record_batch(cls, items: list[Self]) -> \"pyarrow.RecordBatch\": ...".to_string(),
         "    @classmethod\n    def from_record_batch(cls, batch: \"pyarrow.RecordBatch\") -> list[Self]: ..."
             .to_string(),
         "    @classmethod\n    def iceberg_table(cls) -> str | None: ...".to_string(),
         "    @classmethod\n    def fetched_from(cls) -> str | None: ...".to_string(),
-        "    @classmethod\n    def typesense_schema(cls) -> dict[str, Any]: ...".to_string(),
     ];
+    if cfg!(feature = "typesense") {
+        arrow_stubs.push("    @classmethod\n    def typesense_schema(cls) -> dict[str, Any]: ...".to_string());
+    }
 
     [common_stubs, arrow_stubs].concat().join("\n")
 }
@@ -939,10 +959,10 @@ fn generate_pymethods_impl(
             /// e.g. "datalake.processed.norce.profiles" or "datalake.raw.cristin.publications"
             #[classmethod]
             pub fn iceberg_table(
-                _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
+                _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
             ) -> Option<String> {
-                let module = module_path!();
-                let stripped = module.strip_prefix("mimirtypes::").unwrap_or(module);
+                // module_path!() leads with the crate, which is not part of the table id
+                let stripped = module_path!().split_once("::").map_or("", |(_, rest)| rest);
                 let namespace = stripped
                     .rsplit_once("::")
                     .map(|(ns, _)| ns.replace("::", "."))
@@ -957,7 +977,7 @@ fn generate_pymethods_impl(
             /// Return None, this type does not map to an iceberg table
             #[classmethod]
             pub fn iceberg_table(
-                _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
+                _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
             ) -> Option<String> {
                 None
             }
@@ -966,38 +986,51 @@ fn generate_pymethods_impl(
 
     let fetched_from_impl = match &args.fetched_from {
         Some(path) => quote! {
-            /// Upstream endpoint this raw type is read from, relative to the vendor API root
+            /// Upstream URL this raw type is read from
             #[classmethod]
-            pub fn fetched_from(_cls: &pyo3::Bound<'_, pyo3::types::PyType>) -> Option<String> {
+            pub fn fetched_from(_cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>) -> Option<String> {
                 Some(#path.to_string())
             }
         },
         None => quote! {
             /// Return None, this type declares no upstream endpoint
             #[classmethod]
-            pub fn fetched_from(_cls: &pyo3::Bound<'_, pyo3::types::PyType>) -> Option<String> {
+            pub fn fetched_from(_cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>) -> Option<String> {
                 None
             }
         },
     };
 
+    let typesense_schema_impl = typesense_tokens(quote! {
+        #[classmethod]
+        pub fn typesense_schema<'py>(
+            _cls: &::mimir_core::pyo3::Bound<'py, ::mimir_core::pyo3::types::PyType>,
+            py: ::mimir_core::pyo3::prelude::Python<'py>,
+        ) -> ::mimir_core::pyo3::prelude::PyResult<::mimir_core::pyo3::prelude::Bound<'py, ::mimir_core::pyo3::prelude::PyAny>> {
+            let schema = <Self as typesense::prelude::Document>::collection_schema();
+            let dict = ::mimir_core::pythonize::pythonize(py, &schema)?;
+            Ok(dict)
+        }
+    });
+
     quote! {
         #[cfg(feature = "pyo3")]
-        #[pyo3::pymethods]
+        #[::mimir_core::pyo3::pymethods]
+        #[pyo3(crate = "::mimir_core::pyo3")]
         impl #name {
             #[new]
             #[allow(clippy::too_many_arguments)]
             pub fn __init__(
-                py: pyo3::prelude::Python<'_>,
-                #(#init_field_idents: pyo3::Bound<'_, pyo3::prelude::PyAny>),*
-            ) -> pyo3::prelude::PyResult<Self> {
-                use pyo3::types::PyDictMethods;
-                let dict = pyo3::types::PyDict::new(py);
+                py: ::mimir_core::pyo3::prelude::Python<'_>,
+                #(#init_field_idents: ::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::prelude::PyAny>),*
+            ) -> ::mimir_core::pyo3::prelude::PyResult<Self> {
+                use ::mimir_core::pyo3::types::PyDictMethods;
+                let dict = ::mimir_core::pyo3::types::PyDict::new(py);
                 #(dict.set_item(#init_field_name_strs, &#init_field_idents)?;)*
-                let normalized = crate::pyutil::to_serde_compatible(py, &dict.clone().into_any())?;
-                crate::pyutil::depythonize_with_path(&normalized)
+                let normalized = ::mimir_core::pyutil::to_serde_compatible(py, &dict.clone().into_any())?;
+                ::mimir_core::pyutil::depythonize_with_path(&normalized)
                     .map_err(|e| {
-                        pyo3::exceptions::PyValueError::new_err(format!(
+                        ::mimir_core::pyo3::exceptions::PyValueError::new_err(format!(
                             "Invalid structure at `{}`: {}",
                             e.path(),
                             e.inner()
@@ -1009,53 +1042,45 @@ fn generate_pymethods_impl(
 
             #[classmethod]
             pub fn arrow_schema<'py>(
-                _cls: &pyo3::Bound<'py, pyo3::types::PyType>,
-                py: pyo3::prelude::Python<'py>,
-            ) -> pyo3::prelude::PyResult<pyo3::prelude::Bound<'py, pyo3::prelude::PyAny>> {
+                _cls: &::mimir_core::pyo3::Bound<'py, ::mimir_core::pyo3::types::PyType>,
+                py: ::mimir_core::pyo3::prelude::Python<'py>,
+            ) -> ::mimir_core::pyo3::prelude::PyResult<::mimir_core::pyo3::prelude::Bound<'py, ::mimir_core::pyo3::prelude::PyAny>> {
                 let schema = Self::get_arrow_schema();
-                ::pyo3_arrow::PySchema::new(std::sync::Arc::new(schema)).into_pyarrow(py)
+                ::mimir_core::pyo3_arrow::PySchema::new(std::sync::Arc::new(schema)).into_pyarrow(py)
             }
 
             #[classmethod]
             pub fn to_record_batch<'py>(
-                _cls: &pyo3::Bound<'py, pyo3::types::PyType>,
-                py: pyo3::prelude::Python<'py>,
+                _cls: &::mimir_core::pyo3::Bound<'py, ::mimir_core::pyo3::types::PyType>,
+                py: ::mimir_core::pyo3::prelude::Python<'py>,
                 items: Vec<Self>,
-            ) -> pyo3::prelude::PyResult<pyo3::prelude::Bound<'py, pyo3::prelude::PyAny>> {
-                let fields: Vec<std::sync::Arc<arrow_schema::Field>> = Self::get_arrow_schema()
+            ) -> ::mimir_core::pyo3::prelude::PyResult<::mimir_core::pyo3::prelude::Bound<'py, ::mimir_core::pyo3::prelude::PyAny>> {
+                let fields: Vec<std::sync::Arc<::mimir_core::arrow_schema::Field>> = Self::get_arrow_schema()
                     .fields()
                     .iter()
                     .cloned()
                     .collect();
 
-                let batch = serde_arrow::to_record_batch(&fields, &items)
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+                let batch = ::mimir_core::serde_arrow::to_record_batch(&fields, &items)
+                    .map_err(|e| ::mimir_core::pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
 
-                ::pyo3_arrow::PyRecordBatch::new(batch).into_pyarrow(py)
+                ::mimir_core::pyo3_arrow::PyRecordBatch::new(batch).into_pyarrow(py)
             }
 
             #[classmethod]
             pub fn from_record_batch(
-                _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
-                batch: ::pyo3_arrow::PyRecordBatch,
-            ) -> pyo3::prelude::PyResult<Vec<Self>> {
-                serde_arrow::from_record_batch(&batch.into_inner())
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+                _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
+                batch: ::mimir_core::pyo3_arrow::PyRecordBatch,
+            ) -> ::mimir_core::pyo3::prelude::PyResult<Vec<Self>> {
+                ::mimir_core::serde_arrow::from_record_batch(&batch.into_inner())
+                    .map_err(|e| ::mimir_core::pyo3::exceptions::PyValueError::new_err(e.to_string()))
             }
 
             #iceberg_table_impl
 
             #fetched_from_impl
 
-            #[classmethod]
-            pub fn typesense_schema<'py>(
-                _cls: &pyo3::Bound<'py, pyo3::types::PyType>,
-                py: pyo3::prelude::Python<'py>,
-            ) -> pyo3::prelude::PyResult<pyo3::prelude::Bound<'py, pyo3::prelude::PyAny>> {
-                let schema = <Self as typesense::prelude::Document>::collection_schema();
-                let dict = pythonize::pythonize(py, &schema)?;
-                Ok(dict)
-            }
+            #typesense_schema_impl
         }
     }
 }
@@ -1070,7 +1095,7 @@ fn generate_rust_impl(
 ) -> TokenStream2 {
     let schema_constructor = match struct_doc {
         Some(desc) => quote! {
-            arrow_schema::Schema::new_with_metadata(
+            ::mimir_core::arrow_schema::Schema::new_with_metadata(
                 vec![#(#arrow_fields),*],
                 std::collections::HashMap::from([
                     ("description".to_string(), #desc.to_string())
@@ -1078,7 +1103,7 @@ fn generate_rust_impl(
             )
         },
         None => quote! {
-            arrow_schema::Schema::new(vec![
+            ::mimir_core::arrow_schema::Schema::new(vec![
                 #(#arrow_fields),*
             ])
         },
@@ -1096,14 +1121,14 @@ fn generate_rust_impl(
         // For pyo3 builds, use the arrow_schema() classmethod instead for Python interop
         impl #name {
             /// Get the Arrow schema for this type.
-            pub fn get_arrow_schema() -> arrow_schema::Schema {
+            pub fn get_arrow_schema() -> ::mimir_core::arrow_schema::Schema {
                 #schema_constructor
             }
         }
 
-        impl crate::MimirArrowType for #name {
-            fn arrow_data_type() -> arrow_schema::DataType {
-                arrow_schema::DataType::Struct(Self::get_arrow_schema().fields().clone())
+        impl ::mimir_core::MimirArrowType for #name {
+            fn arrow_data_type() -> ::mimir_core::arrow_schema::DataType {
+                ::mimir_core::arrow_schema::DataType::Struct(Self::get_arrow_schema().fields().clone())
             }
         }
     }
@@ -1139,9 +1164,9 @@ fn generate_registration(
     quote! {
         #[cfg(feature = "pyo3")]
         #[allow(non_upper_case_globals)]
-        #[linkme::distributed_slice(crate::MIMIR_TYPES)]
-        #[linkme(crate = linkme)]
-        static #registration_ident: crate::MimirTypeEntry = crate::MimirTypeEntry {
+        #[::mimir_core::linkme::distributed_slice(::mimir_core::MIMIR_TYPES)]
+        #[linkme(crate = ::mimir_core::linkme)]
+        static #registration_ident: ::mimir_core::MimirTypeEntry = ::mimir_core::MimirTypeEntry {
             rust_module_path: module_path!(),
             type_name: stringify!(#name),
             stub_fields: #stub_fields,
@@ -1152,8 +1177,8 @@ fn generate_registration(
             dbt_source: #dbt_source_tokens,
             fetched_from: #fetched_from_tokens,
             get_schema: <#name>::get_arrow_schema,
-            register: |m: &pyo3::Bound<'_, pyo3::types::PyModule>| -> pyo3::PyResult<()> {
-                use pyo3::types::PyModuleMethods;
+            register: |m: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyModule>| -> ::mimir_core::pyo3::PyResult<()> {
+                use ::mimir_core::pyo3::types::PyModuleMethods;
                 m.add_class::<#name>()
             },
         };
@@ -1186,9 +1211,11 @@ fn extract_unit_variants(input: &DeriveInput) -> Vec<&Ident> {
 /// Generate the enum definition with derives, pyclass, and ts-rs export.
 fn generate_enum_definition(input: &DeriveInput, name: &Ident) -> TokenStream2 {
     quote! {
-        #[cfg_attr(feature = "pyo3", pyo3::pyclass(eq, eq_int, frozen, hash, from_py_object))]
-        #[derive(ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-        #[ts(export, export_to = format!("{}/{}.ts", module_path!().replace("::", "/"), stringify!(#name)))]
+        #[cfg_attr(feature = "pyo3", ::mimir_core::pyo3::pyclass(crate = "::mimir_core::pyo3", eq, eq_int, frozen, hash, from_py_object))]
+        #[derive(::mimir_core::ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, Hash, ::mimir_core::serde::Serialize, ::mimir_core::serde::Deserialize, ::mimir_core::schemars::JsonSchema)]
+        #[serde(crate = "::mimir_core::serde")]
+        #[schemars(crate = "::mimir_core::schemars")]
+        #[ts(crate = "::mimir_core::ts_rs", export, export_to = format!("{}/{}.ts", module_path!().replace("::", "/"), stringify!(#name)))]
         #input
     }
 }
@@ -1200,7 +1227,7 @@ fn generate_enum_from_str_impl(name: &Ident, variants: &[&Ident], variant_strs: 
     quote! {
         impl std::str::FromStr for #name {
             type Err = String;
-            fn from_str(s: &str) -> Result<Self, Self::Err> {
+            fn from_str(s: &str) -> ::core::result::Result<Self, Self::Err> {
                 match s {
                     #(#variant_strs => Ok(Self::#variants),)*
                     other => Err(format!("Unknown {} variant: {}", stringify!(#name), other)),
@@ -1214,9 +1241,10 @@ fn generate_enum_from_str_impl(name: &Ident, variants: &[&Ident], variant_strs: 
 fn generate_enum_pymethods(name: &Ident, variants: &[&Ident], variant_strs: &[String]) -> TokenStream2 {
     quote! {
         #[cfg(feature = "pyo3")]
-        #[pyo3::pymethods]
+        #[::mimir_core::pyo3::pymethods]
+        #[pyo3(crate = "::mimir_core::pyo3")]
         impl #name {
-            /// Marker attribute consumed by `mimirtypes::pyutil::to_serde_compatible`
+            /// Marker attribute consumed by `mimir_core::pyutil::to_serde_compatible`
             /// to detect enum instances without scanning the global registry.
             #[classattr]
             #[allow(non_upper_case_globals)]
@@ -1240,7 +1268,7 @@ fn generate_enum_pymethods(name: &Ident, variants: &[&Ident], variant_strs: &[St
 
             /// All variants in declaration order.
             #[classmethod]
-            pub fn values(_cls: &pyo3::Bound<'_, pyo3::types::PyType>) -> Vec<Self> {
+            pub fn values(_cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>) -> Vec<Self> {
                 vec![#(Self::#variants),*]
             }
 
@@ -1253,27 +1281,27 @@ fn generate_enum_pymethods(name: &Ident, variants: &[&Ident], variant_strs: &[St
             #[classmethod]
             #[pyo3(name = "from_str")]
             pub fn py_from_str(
-                _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
+                _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
                 s: &str,
-            ) -> pyo3::PyResult<Self> {
+            ) -> ::mimir_core::pyo3::PyResult<Self> {
                 <Self as std::str::FromStr>::from_str(s)
-                    .map_err(pyo3::exceptions::PyValueError::new_err)
+                    .map_err(::mimir_core::pyo3::exceptions::PyValueError::new_err)
             }
 
             /// Serialize the variant as a JSON string (e.g. `"Active"`).
-            pub fn to_json(&self) -> pyo3::PyResult<String> {
-                <Self as crate::TypeBehavior>::to_json(self)
-                    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
+            pub fn to_json(&self) -> ::mimir_core::pyo3::PyResult<String> {
+                <Self as ::mimir_core::TypeBehavior>::to_json(self)
+                    .map_err(|e| ::mimir_core::pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))
             }
 
             /// Parse a JSON string into a variant.
             #[classmethod]
             pub fn from_json(
-                _cls: &pyo3::Bound<'_, pyo3::types::PyType>,
+                _cls: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyType>,
                 json: &str,
-            ) -> pyo3::PyResult<Self> {
-                <Self as crate::TypeBehavior>::from_json(json.to_owned())
-                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+            ) -> ::mimir_core::pyo3::PyResult<Self> {
+                <Self as ::mimir_core::TypeBehavior>::from_json(json.to_owned())
+                    .map_err(|e| ::mimir_core::pyo3::exceptions::PyValueError::new_err(e.to_string()))
             }
         }
     }
@@ -1282,13 +1310,7 @@ fn generate_enum_pymethods(name: &Ident, variants: &[&Ident], variant_strs: &[St
 /// Generate Arrow + typesense impls. Enums map to `LargeUtf8` so they go
 /// in wherever a string column would.
 fn generate_enum_arrow_impl(name: &Ident) -> TokenStream2 {
-    quote! {
-        impl crate::MimirArrowType for #name {
-            fn arrow_data_type() -> arrow_schema::DataType {
-                arrow_schema::DataType::LargeUtf8
-            }
-        }
-
+    let typesense_impl = typesense_tokens(quote! {
         // Map the enum to a typesense `string` field. `Option<Self>` works
         // automatically via typesense's blanket `impl<T: ToTypesenseField> for Option<T>`.
         // `Vec<Self>` cannot be impl'd here (orphan rules forbid implementing a
@@ -1299,6 +1321,15 @@ fn generate_enum_arrow_impl(name: &Ident) -> TokenStream2 {
                 "string"
             }
         }
+    });
+    quote! {
+        impl ::mimir_core::MimirArrowType for #name {
+            fn arrow_data_type() -> ::mimir_core::arrow_schema::DataType {
+                ::mimir_core::arrow_schema::DataType::LargeUtf8
+            }
+        }
+
+        #typesense_impl
     }
 }
 
@@ -1313,15 +1344,15 @@ fn generate_enum_registration(name: &Ident, variant_strs: &[String], doc: &Optio
     quote! {
         #[cfg(feature = "pyo3")]
         #[allow(non_upper_case_globals)]
-        #[linkme::distributed_slice(crate::MIMIR_ENUMS)]
-        #[linkme(crate = linkme)]
-        static #registration_ident: crate::MimirEnumEntry = crate::MimirEnumEntry {
+        #[::mimir_core::linkme::distributed_slice(::mimir_core::MIMIR_ENUMS)]
+        #[linkme(crate = ::mimir_core::linkme)]
+        static #registration_ident: ::mimir_core::MimirEnumEntry = ::mimir_core::MimirEnumEntry {
             rust_module_path: module_path!(),
             type_name: stringify!(#name),
             variants: &[#(#variant_strs),*],
             description: #description_tokens,
-            register: |m: &pyo3::Bound<'_, pyo3::types::PyModule>| -> pyo3::PyResult<()> {
-                use pyo3::types::PyModuleMethods;
+            register: |m: &::mimir_core::pyo3::Bound<'_, ::mimir_core::pyo3::types::PyModule>| -> ::mimir_core::pyo3::PyResult<()> {
+                use ::mimir_core::pyo3::types::PyModuleMethods;
                 m.add_class::<#name>()
             },
         };

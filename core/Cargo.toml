@@ -1,0 +1,45 @@
+[package]
+name = "mimir-core"
+version = "0.1.0"
+edition = "2024"
+description = "Runtime and code generation behind a MIMIR types crate"
+license = "MIT"
+
+[features]
+# Python bindings, and with them the registry and the generators (stubs, dbt)
+pyo3 = ["dep:pyo3", "dep:pyo3-arrow", "dep:pythonize", "dep:tokio", "dep:toml"]
+# Derive typesense::Typesense on every #[mimir_type]; the types crate must then
+# depend on typesense and serde itself
+typesense = ["mimirtypes-pm/typesense"]
+
+[dependencies]
+mimirtypes-pm = { path = "../macros", version = "0.2.0" }
+anyhow = "^1.0"
+arrow-schema = "^58"
+chrono = { version = "^0.4", features = ["serde"] }
+linkme = "0.3"
+schemars = { version = "1", features = ["chrono04"] }
+serde = { version = "^1.0", features = ["derive"] }
+serde_arrow = { version = "^0.14", features = ["arrow-58"] }
+serde_json = "^1.0"
+serde_path_to_error = "0.1.20"
+ts-rs = { version = "^12", features = [
+  "serde-compat",
+  "serde-json-impl",
+  "serde_json",
+  "chrono",
+  "chrono-impl",
+  "no-serde-warnings",
+] }
+pyo3 = { version = "^0.28", default-features = false, features = [
+  "macros",
+  "auto-initialize",
+  "anyhow",
+  "chrono",
+  "generate-import-lib",
+], optional = true }
+pyo3-arrow = { version = "^0.17", optional = true }
+pythonize = { version = "^0.28", optional = true }
+# #[mimir_function] runs an async fn to completion for its Python caller
+tokio = { version = "1", features = ["rt"], optional = true }
+toml = { version = "0.8", optional = true }
