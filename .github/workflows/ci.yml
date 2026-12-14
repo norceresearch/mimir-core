@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --features mimir-core/pyo3 -- -D warnings
+      - run: cargo test --workspace --features mimir-core/pyo3
+      # How a Rust-only consumer builds a types crate
+      - run: cargo check -p fixturetypes --no-default-features
+
+      # cargo test regenerates the fixture's stubs, bindings and dbt files;
+      # what is committed must be what the generators produce
+      - run: git add -A && git diff --cached --exit-code
+
+      - name: Fixture as a Python package
+        working-directory: fixture
+        run: |
+          uv sync --locked
+          uv run pytest

@@ -1,0 +1,20 @@
+# A complete types crate, as small as one gets: what CI builds, generates from
+# and imports in Python, and the shape a new cluster's crate starts from.
+[package]
+name = "fixturetypes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["pyo3"]
+pyo3 = ["mimir-core/pyo3"]
+
+[dependencies]
+mimir-core = { path = "../core" }
+
+[package.metadata.mimir.dbt]
+project = "dbt"
