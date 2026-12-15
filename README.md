@@ -32,10 +32,13 @@ passed in.
 
 | Path | Package | What |
 | --- | --- | --- |
-| `core/` | `mimir-core` | the runtime generated code calls into, the Python module builder, the stub and dbt generators. Re-exports the macros. The only crate to depend on |
+| `core/` | `norce-mimir-core` | the runtime generated code calls into, the Python module builder, the stub and dbt generators. Re-exports the macros. The only crate to depend on |
 | `macros/` | `mimirtypes-pm` | `#[mimir_type]`, `#[mimir_enum]`, `#[mimir_function]` |
 | `fixture/` | `fixturetypes` | a complete types crate, as small as one gets. CI builds it, generates from it and imports it in Python |
-| `python/` | `mimir-core` (Python) | `@iceberg`: tables read into a function's arguments, and what it returns written back. A catalog connection for Lakekeeper |
+| `python/` | `norce-mimir-core` (Python) | `@iceberg`: tables read into a function's arguments, and what it returns written back. A catalog connection for Lakekeeper |
+
+`mimir-core` was taken on crates.io and on PyPI, so both are published as
+`norce-mimir-core`. In code it is `mimir_core` either way.
 
 ## A new types crate
 
@@ -54,10 +57,10 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["pyo3"]
-pyo3 = ["mimir-core/pyo3"]
+pyo3 = ["norce-mimir-core/pyo3"]
 
 [dependencies]
-mimir-core = { git = "https://github.com/norceresearch/mimir-core", rev = "<commit>" }
+norce-mimir-core = "0.1"
 ```
 
 `pyproject.toml`, so maturin builds the Python package. 1.9.4 is the first
@@ -109,7 +112,7 @@ under `src/footypes/` (apart from the compiled extension) or
 
 The crate name is the Python package name and the root of every path.
 The crates generated code needs (pyo3, serde, arrow and so on) come through
-`mimir-core`; add only what the types name themselves, or take those from
+`norce-mimir-core`; add only what the types name themselves, or take those from
 `mimir_core::` as well (`mimir_core::chrono::DateTime`). Generated code names
 the dependency as `::mimir_core`, so it cannot be renamed in `Cargo.toml`.
 
@@ -166,7 +169,7 @@ so `footypes::datalake::raw::fish::catch` is the source `raw_fish` with schema
 
 ## Reading and writing the tables
 
-The Python package `mimir-core` (`python/`, imported as `mimir_core`) takes the
+The Python package `norce-mimir-core` (`python/`, imported as `mimir_core`) takes the
 classes of a types crate to and from their Iceberg tables with pyiceberg. A
 project binds the decorator once, to how it connects to its catalog:
 
@@ -216,16 +219,13 @@ person's own `LAKEKEEPER_TOKEN` and S3 keys, asked for once and kept in the
 `.env` file it is given. Any other function returning a `Catalog` does as
 well.
 
-Depend on it from the same commit as the types crate:
+Depend on the same version as the types crate does:
 
 ```toml
-dependencies = ["mimir-core"]
-
-[tool.uv.sources]
-mimir-core = { git = "https://github.com/norceresearch/mimir-core", subdirectory = "python", rev = "<commit>" }
+dependencies = ["norce-mimir-core>=0.1,<0.2"]
 ```
 
-with `mimir-core[local]` among the development dependencies, for the `.env`
+with `norce-mimir-core[local]` among the development dependencies, for the `.env`
 file of a local run.
 
 ## Features
@@ -233,12 +233,12 @@ file of a local run.
 | Feature | What |
 | --- | --- |
 | `pyo3` | Python bindings, and with them the registry and the generators. A types crate forwards its own `pyo3` feature to it, since generated code is gated on `feature = "pyo3"` of the types crate; a Rust-only consumer builds that crate without it |
-| `typesense` | derives `typesense::Typesense` on every `#[mimir_type]` and adds `Type.typesense_schema()`. The types crate must then depend on `typesense` and `serde` itself, as that derive cannot name them through `mimir-core`. It is a feature of the macro crate, so it is on for every types crate in one build |
+| `typesense` | derives `typesense::Typesense` on every `#[mimir_type]` and adds `Type.typesense_schema()`. The types crate must then depend on `typesense` and `serde` itself, as that derive cannot name them through `mimir_core`. It is a feature of the macro crate, so it is on for every types crate in one build |
 
 ## Working on it
 
 ```bash
-cargo test --workspace --features mimir-core/pyo3   # also regenerates fixture/
+cargo test --workspace --features norce-mimir-core/pyo3   # also regenerates fixture/
 cd fixture && uv sync && uv run pytest
 cd python && uv sync && uv run pytest               # builds fixture/ to test against
 ```
@@ -250,14 +250,20 @@ To try a change against a types crate before pushing, point its dependency at
 this checkout:
 
 ```toml
-mimir-core = { path = "../../../mimir-core/core" }
+norce-mimir-core = { path = "../../../mimir-core/core" }
 ```
 
 and likewise for the Python package, under `[tool.uv.sources]`:
 
 ```toml
-mimir-core = { path = "../../../mimir-core/python", editable = true }
+norce-mimir-core = { path = "../../../mimir-core/python", editable = true }
 ```
 
-Types crates pin a commit, so nothing reaches them until they bump `rev` and
-regenerate.
+## Releasing
+
+Both crates and the Python package share one version. Set it in `Cargo.toml`
+(`[workspace.package]`), in `core/Cargo.toml` (the exact `mimirtypes-pm`
+requirement) and in `python/pyproject.toml`, then publish a GitHub release
+tagged `v<version>`. CI checks the tag against the versions and uploads to
+crates.io and PyPI by trusted publishing; nothing reaches a types crate until
+it raises its requirement and regenerates.

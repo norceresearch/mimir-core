@@ -1,9 +1,15 @@
 [package]
-name = "mimir-core"
-version = "0.1.0"
+name = "norce-mimir-core"
+version.workspace = true
 edition = "2024"
 description = "Runtime and code generation behind a MIMIR types crate"
 license = "MIT"
+repository.workspace = true
+readme = "../README.md"
+
+[lib]
+# mimir-core is taken on crates.io; generated code names this crate ::mimir_core
+name = "mimir_core"
 
 [features]
 # Python bindings, and with them the registry and the generators (stubs, dbt)
@@ -13,7 +19,8 @@ pyo3 = ["dep:pyo3", "dep:pyo3-arrow", "dep:pythonize", "dep:tokio", "dep:toml"]
 typesense = ["mimirtypes-pm/typesense"]
 
 [dependencies]
-mimirtypes-pm = { path = "../macros", version = "0.2.0" }
+# Exact: what the macros emit calls into this crate, so the two only work as a pair
+mimirtypes-pm = { path = "../macros", version = "=0.1.0" }
 anyhow = "^1.0"
 arrow-schema = "^58"
 chrono = { version = "^0.4", features = ["serde"] }

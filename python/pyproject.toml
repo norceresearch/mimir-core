@@ -1,13 +1,19 @@
 [project]
-name = "mimir-core"
+# mimir-core is taken on PyPI; the import is still mimir_core.
+# Version: as [workspace.package] in ../Cargo.toml
+name = "norce-mimir-core"
 version = "0.1.0"
 description = "Read and write the records of a MIMIR types crate as Iceberg tables"
+readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
   "loguru>=0.7.3",
   "pyiceberg[pyarrow]>=0.12",
 ]
+
+[project.urls]
+Repository = "https://github.com/norceresearch/mimir-core"
 
 [project.optional-dependencies]
 # What mimir_core.lakekeeper needs off the cluster, to read a .env file
