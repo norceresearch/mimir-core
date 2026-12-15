@@ -11,10 +11,10 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["pyo3"]
-pyo3 = ["mimir-core/pyo3"]
+pyo3 = ["norce-mimir-core/pyo3"]
 
 [dependencies]
-mimir-core = { path = "../core" }
+norce-mimir-core = { path = "../core" }
 
 [package.metadata.mimir.dbt]
 project = "dbt"

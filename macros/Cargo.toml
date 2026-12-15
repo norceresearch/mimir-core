@@ -1,9 +1,10 @@
 [package]
 name = "mimirtypes-pm"
-version = "0.2.0"
+version.workspace = true
 edition = "2024"
-description = "Procedural macros behind mimir-core; depend on mimir-core instead"
+description = "Procedural macros behind mimir-core; depend on norce-mimir-core instead"
 license = "MIT"
+repository.workspace = true
 
 [lib]
 proc-macro = true

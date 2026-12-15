@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Publishing a GitHub release (tag vX.Y.Z) uploads to crates.io and PyPI
+  release:
+    types: [released, prereleased]
 
 permissions:
   contents: read
@@ -21,9 +24,19 @@ jobs:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v6
 
+      - name: Check tag matches the versions
+        if: github.event_name == 'release'
+        run: |
+          crates=$(cargo pkgid -p norce-mimir-core | cut -d@ -f2)
+          python=$(uv version --short --directory python)
+          if [ "$GITHUB_REF_NAME" != "v$crates" ] || [ "$GITHUB_REF_NAME" != "v$python" ]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' is not the version of the crates ($crates) and of the Python package ($python); update Cargo.toml and python/pyproject.toml before tagging a release."
+            exit 1
+          fi
+
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --features mimir-core/pyo3 -- -D warnings
-      - run: cargo test --workspace --features mimir-core/pyo3
+      - run: cargo clippy --workspace --all-targets --features norce-mimir-core/pyo3 -- -D warnings
+      - run: cargo test --workspace --features norce-mimir-core/pyo3
       # How a Rust-only consumer builds a types crate
       - run: cargo check -p fixturetypes --no-default-features
 
@@ -44,3 +57,42 @@ jobs:
           uv run ruff check
           uv run ruff format --check
           uv run pytest
+
+  # Both registries take trusted publishing (OIDC), so there is no token. The
+  # publisher registered on each must match this repository, this workflow's
+  # file name and the environment name.
+  publish-crates:
+    name: Upload release to crates.io
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      # The macros first, then the crate that depends on them
+      - run: cargo publish --workspace
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  publish-pypi:
+    name: Upload release to PyPI
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/norce-mimir-core
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build --directory python --out-dir "$PWD/dist"
+      - uses: pypa/gh-action-pypi-publish@release/v1

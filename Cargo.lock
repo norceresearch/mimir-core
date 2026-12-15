@@ -295,7 +295,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "fixturetypes"
 version = "0.0.0"
 dependencies = [
- "mimir-core",
+ "norce-mimir-core",
 ]
 
 [[package]]
@@ -538,30 +538,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "mimir-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow-schema",
- "chrono",
- "linkme",
- "mimirtypes-pm",
- "pyo3",
- "pyo3-arrow",
- "pythonize",
- "schemars",
- "serde",
- "serde_arrow",
- "serde_json",
- "serde_path_to_error",
- "tokio",
- "toml",
- "ts-rs",
-]
-
-[[package]]
 name = "mimirtypes-pm"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -581,6 +559,28 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "rawpointer",
+]
+
+[[package]]
+name = "norce-mimir-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-schema",
+ "chrono",
+ "linkme",
+ "mimirtypes-pm",
+ "pyo3",
+ "pyo3-arrow",
+ "pythonize",
+ "schemars",
+ "serde",
+ "serde_arrow",
+ "serde_json",
+ "serde_path_to_error",
+ "tokio",
+ "toml",
+ "ts-rs",
 ]
 
 [[package]]
