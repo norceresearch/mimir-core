@@ -1,5 +1,12 @@
 # mimir-core
 
+[![CI](https://github.com/norceresearch/mimir-core/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/norceresearch/mimir-core/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/norce-mimir-core.svg)](https://crates.io/crates/norce-mimir-core)
+[![docs.rs](https://img.shields.io/docsrs/norce-mimir-core)](https://docs.rs/norce-mimir-core)
+[![PyPI](https://img.shields.io/pypi/v/norce-mimir-core.svg)](https://pypi.org/project/norce-mimir-core)
+[![Downloads](https://pepy.tech/badge/norce-mimir-core/month)](https://pepy.tech/project/norce-mimir-core)
+[![License](https://img.shields.io/github/license/norceresearch/mimir-core.svg)](https://github.com/norceresearch/mimir-core/blob/main/LICENSE)
+
 One definition of each record a data platform holds, and what reads and writes
 it as an Iceberg table.
 
