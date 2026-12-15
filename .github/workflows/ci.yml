@@ -36,3 +36,11 @@ jobs:
         run: |
           uv sync --locked
           uv run pytest
+
+      - name: Python package
+        working-directory: python
+        run: |
+          uv sync --locked
+          uv run ruff check
+          uv run ruff format --check
+          uv run pytest
