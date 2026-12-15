@@ -1,17 +1,41 @@
 # mimir-core
 
-What a MIMIR types crate is made of, apart from its types.
+One definition of each record a data platform holds, and what reads and writes
+it as an Iceberg table.
 
 A types crate holds a platform's records as Rust structs. From each struct
 come a Python class, a TypeScript binding, an Arrow schema, and the dbt source
 or model contract of its Iceberg table. This repository is everything such
-crates share, so that a new one is a dependency and some settings.
+crates share, so that a new one is a dependency and some settings. The Python
+package beside it takes those classes to and from their tables.
 
-| Path | Crate | What |
+## What it is for
+
+A platform that wants one source of truth for its types and keeps its data in
+Iceberg. Beyond that it asks for little:
+
+- **Orchestrator: none.** `@iceberg` wraps a plain Python function, which runs
+  the same as an Argo Workflows step, as an Airflow task or from a shell.
+  Nothing here schedules, retries or passes data between steps.
+- **Catalog: any that pyiceberg loads.** A connection for Lakekeeper is
+  included, and optional.
+- **dbt: optional.** Sources and model contracts are written only for types
+  marked for it.
+- **TypeScript and Typesense: optional.** The bindings are generated to be used
+  or not; Typesense schemas are a feature.
+- **The Python package: optional too.** A types crate alone gives the classes,
+  their Arrow schemas and the dbt files.
+
+What belongs to one source or one cluster (a feed's quirks, addresses,
+warehouse names, how a type is named as a table) stays in the project and is
+passed in.
+
+| Path | Package | What |
 | --- | --- | --- |
 | `core/` | `mimir-core` | the runtime generated code calls into, the Python module builder, the stub and dbt generators. Re-exports the macros. The only crate to depend on |
 | `macros/` | `mimirtypes-pm` | `#[mimir_type]`, `#[mimir_enum]`, `#[mimir_function]` |
 | `fixture/` | `fixturetypes` | a complete types crate, as small as one gets. CI builds it, generates from it and imports it in Python |
+| `python/` | `mimir-core` (Python) | `@iceberg`: tables read into a function's arguments, and what it returns written back. A catalog connection for Lakekeeper |
 
 ## A new types crate
 
@@ -106,7 +130,7 @@ table.
 
 | Marker | Table | dbt gets |
 | --- | --- | --- |
-| `dbt_source = "fish"` | `raw.fish`, written by workflows | the source `source('raw', 'fish')` |
+| `dbt_source = "fish"` | `raw.fish`, written from Python | the source `source('raw', 'fish')` |
 | `dbt_model = "raw.fish_weights"` | `raw.fish_weights`, built by dbt | the model `raw.fish_weights` and its contract: columns, types, `not_null` |
 | `dbt_primary_key = "id"`, with `dbt_model` | | `unique` and `not_null` tests on that column |
 | `fetched_from = "https://..."`, with `dbt_source` | | `meta.fetched_from` on the source table |
@@ -140,6 +164,70 @@ sources = "models/sources/_sources.yml"
 so `footypes::datalake::raw::fish::catch` is the source `raw_fish` with schema
 `datalake.raw.fish`. `sources` and `models` are paths under `models/`.
 
+## Reading and writing the tables
+
+The Python package `mimir-core` (`python/`, imported as `mimir_core`) takes the
+classes of a types crate to and from their Iceberg tables with pyiceberg. A
+project binds the decorator once, to how it connects to its catalog:
+
+```python
+from pathlib import Path
+
+from mimir_core import lakekeeper
+from mimir_core.iceberg import Iceberg
+
+def get_catalog():
+    return lakekeeper.catalog("https://lakekeeper.example.org", "warehouse", dotenv=Path(".env"))
+
+iceberg = Iceberg(catalog=get_catalog)
+```
+
+and its functions use that, whatever runs them:
+
+```python
+@iceberg(writes=Fish)
+def load():
+    yield Fish(id="1", weight_grams=None)
+
+@iceberg(writes=FishWeights, reads=[Fish])
+def weigh(fish):
+    ...
+```
+
+What a function returns or yields (instances, dicts or a pandas DataFrame) replaces
+the table in one transaction, with the table's schema evolved to the type's.
+`identifier_fields` upserts instead, `Read(Fish, optional=True)` and
+`Read(Fish, output=OutputFormat.ARROW_TABLE)` change how a table is read;
+`Iceberg.__call__` documents the rest.
+
+Three things are the project's to supply, all as plain functions:
+
+| Argument | Default | What |
+| --- | --- | --- |
+| `Iceberg(catalog=...)` | none | returns a pyiceberg `Catalog`; called when a function has something to read or write |
+| `Iceberg(table_id=...)` | the table the type's `dbt_source` or `dbt_model` names | the table of a type, for a project whose unmarked types are tables too |
+| `@iceberg(after_write=...)` | none | called with the table id once a write has committed, e.g. to expire snapshots |
+
+`lakekeeper.catalog` is one way to get a catalog, for a Lakekeeper warehouse:
+on a cluster as a Microsoft Entra ID machine user, from
+`LAKEKEEPER_MACHINE_CLIENT_ID`, `LAKEKEEPER_MACHINE_CLIENT_SECRET`,
+`LAKEKEEPER_MACHINE_TENANT_ID` and `LAKEKEEPER_CLIENT_ID`; elsewhere with a
+person's own `LAKEKEEPER_TOKEN` and S3 keys, asked for once and kept in the
+`.env` file it is given. Any other function returning a `Catalog` does as
+well.
+
+Depend on it from the same commit as the types crate:
+
+```toml
+dependencies = ["mimir-core"]
+
+[tool.uv.sources]
+mimir-core = { git = "https://github.com/norceresearch/mimir-core", subdirectory = "python", rev = "<commit>" }
+```
+
+with `mimir-core[local]` among the development dependencies, for the `.env`
+file of a local run.
+
 ## Features
 
 | Feature | What |
@@ -152,6 +240,7 @@ so `footypes::datalake::raw::fish::catch` is the source `raw_fish` with schema
 ```bash
 cargo test --workspace --features mimir-core/pyo3   # also regenerates fixture/
 cd fixture && uv sync && uv run pytest
+cd python && uv sync && uv run pytest               # builds fixture/ to test against
 ```
 
 CI fails when the fixture's committed output is not what the generators
@@ -162,6 +251,12 @@ this checkout:
 
 ```toml
 mimir-core = { path = "../../../mimir-core/core" }
+```
+
+and likewise for the Python package, under `[tool.uv.sources]`:
+
+```toml
+mimir-core = { path = "../../../mimir-core/python", editable = true }
 ```
 
 Types crates pin a commit, so nothing reaches them until they bump `rev` and
